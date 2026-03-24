@@ -1,0 +1,492 @@
+{
+  "name": "All Comnay Email",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "getAll",
+        "returnAll": true,
+        "filters": {
+          "q": "after:2025/09/01 before:2026/04/01 (from:@infosys.com OR from:@capgemini.com OR from:@ibm.com OR from:@google.com OR from:@microsoft.com OR from:@amazon.com OR from:@wipro.com OR from:@accenture.com OR from:@tcs.com OR from:@hcl.com OR from:@cognizant.com OR from:@techmahindra.com OR from:@deloitte.com OR from:@oracle.com OR from:@sap.com OR from:@adobe.com OR from:@salesforce.com OR from:@barclays.com OR from:@jpmorgan.com OR from:@myworkday.com OR from:@greenhouse.io OR from:@successfactors.com) (interview OR shortlisted OR selected OR rejected OR offer OR assessment OR application OR onboarding)"
+        }
+      },
+      "id": "9b2349e7-ad6e-47f1-a557-3ad9047e2ea6",
+      "name": "Gmail — Fetch Company Emails",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [
+        1328,
+        784
+      ],
+      "webhookId": "ce2257f0-5492-4431-bc3e-e681d917303a",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "0IP5EdjXOrnBYItD",
+          "name": "Gmail account 23"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const keywords = [\n  'interview',\n  'shortlisted',\n  'selected',\n  'rejected',\n  'regret',\n  'offer',\n  'assessment',\n  'application',\n  'next round',\n  'coding test',\n  'hiring'\n];\n\nreturn $input.all().filter(item => {\n  const text = (item.json.snippet || '').toLowerCase();\n  return keywords.some(k => text.includes(k));\n});"
+      },
+      "id": "70b2334f-db5d-4990-b06a-d43f82d48bf7",
+      "name": "Date Filter (Sep 2025 – Mar 31 2026)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1536,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"llama-3.1-8b-instant\",\n  \"temperature\": 0.1,\n  \"max_tokens\": 500,\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are an AI that analyzes job application emails. Respond ONLY with valid JSON, no extra text, no markdown:\\n{\\n  \\\"is_job_related\\\": true,\\n  \\\"email_type\\\": \\\"SELECTION\\\" or \\\"REJECTION\\\" or \\\"INTERVIEW_INVITE\\\" or \\\"OFFER\\\" or \\\"FOLLOW_UP\\\" or \\\"OTHER\\\" or \\\"NOT_JOB_RELATED\\\",\\n  \\\"company_name\\\": \\\"Company name\\\",\\n  \\\"job_title\\\": \\\"Job title or Unknown\\\",\\n  \\\"summary\\\": \\\"One sentence summary\\\",\\n  \\\"next_action\\\": \\\"What to do next\\\",\\n  \\\"confidence\\\": \\\"HIGH\\\" or \\\"MEDIUM\\\" or \\\"LOW\\\"\\n}\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Analyze this email:\\nFrom: {{ $json.from }}\\nSubject: {{ $json.subject }}\\nDate: {{ $json.date }}\\nBody: {{ $json.snippet }}\"\n    }\n  ]\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "62399707-ff40-4b93-beae-de6c1ae2ef04",
+      "name": "Groq AI — Analyze Email (FREE)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2224,
+        832
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ElTZ28cywIIItHT6",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse Groq AI response and build Google Sheets row\n\nlet aiText = '';\ntry {\n  aiText = $input.item.json.choices[0].message.content || '';\n} catch(e) {\n  aiText = '';\n}\n\n// Remove markdown code blocks if present\naiText = aiText.replace(/```json/gi, '').replace(/```/g, '').trim();\n\n// Parse JSON\nlet parsed;\ntry {\n  parsed = JSON.parse(aiText);\n} catch(e) {\n  // If parse fails, skip this email\n  return [];\n}\n\n// Skip if not job related\nif (!parsed.is_job_related) {\n  return [];\n}\n\n// Get original email data\nlet origEmail = {};\ntry {\n  origEmail = $('Date Filter (Sep 2025 – Mar 31 2026)').item.json || {};\n} catch(e) {\n  origEmail = $input.item.json || {};\n}\n\nconst emojiMap = {\n  'SELECTION':        '✅',\n  'REJECTION':        '❌',\n  'INTERVIEW_INVITE': '📅',\n  'OFFER':            '🎉',\n  'FOLLOW_UP':        '🔄',\n  'OTHER':            '📧',\n  'NOT_JOB_RELATED':  '➖'\n};\n\n// Format date nicely\nlet emailDate = '';\ntry {\n  if (origEmail.internalDate) {\n    emailDate = new Date(parseInt(origEmail.internalDate)).toLocaleDateString('en-IN', {\n      day: '2-digit', month: 'short', year: 'numeric'\n    });\n  } else if (origEmail.date) {\n    emailDate = new Date(origEmail.date).toLocaleDateString('en-IN', {\n      day: '2-digit', month: 'short', year: 'numeric'\n    });\n  }\n} catch(e) {\n  emailDate = origEmail.date || '';\n}\n\nreturn [{\n  json: {\n    Date:           emailDate,\n    Company:        parsed.company_name || 'Unknown',\n    'Job Title':    parsed.job_title || 'Unknown',\n    Status:         (emojiMap[parsed.email_type] || '📧') + ' ' + (parsed.email_type || 'OTHER'),\n    From:           origEmail.from || '',\n    Subject:        origEmail.subject || '',\n    Summary:        parsed.summary || '',\n    'Next Action':  parsed.next_action || '',\n    Confidence:     parsed.confidence || 'LOW',\n    'Logged At':    new Date().toLocaleString('en-IN'),\n    'Email ID':     origEmail.id || '',\n    email_type:     parsed.email_type || 'OTHER'\n  }\n}];"
+      },
+      "id": "94ee3d6d-67a8-4f66-997d-c8bf9e9a2b22",
+      "name": "Parse & Filter — Job Emails Only",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2432,
+        832
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1RcK3hDJEoY824jMOsSbqme2367ODjbX12PFV7CjWE5k",
+          "mode": "list",
+          "cachedResultName": "AllEmail ",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1RcK3hDJEoY824jMOsSbqme2367ODjbX12PFV7CjWE5k/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "email add",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1RcK3hDJEoY824jMOsSbqme2367ODjbX12PFV7CjWE5k/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $json[\"Date\"] }}",
+            "Company": "={{ $json[\"Company\"] }}",
+            "Job Title": "={{ $json[\"Job Title\"] }}",
+            "Status": "={{ $json[\"Status\"] }}",
+            "From": "={{ $json[\"From\"] }}",
+            "Subject": "={{ $json[\"Subject\"] }}",
+            "Summary": "={{ $json[\"Summary\"] }}",
+            "Next Action": "={{ $json[\"Next Action\"] }}",
+            "Confidence": "={{ $json[\"Confidence\"] }}",
+            "Logged At": "={{ $json[\"Logged At\"] }}",
+            "Email ID": "={{ $json[\"Email ID\"] }}",
+            "email_type": "={{ $json[\"email_type\"] }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Date",
+              "displayName": "Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Company",
+              "displayName": "Company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Job Title",
+              "displayName": "Job Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "From",
+              "displayName": "From",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Subject",
+              "displayName": "Subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Summary",
+              "displayName": "Summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Next Action",
+              "displayName": "Next Action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Confidence",
+              "displayName": "Confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Logged At",
+              "displayName": "Logged At",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Email ID",
+              "displayName": "Email ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "email_type",
+              "displayName": "email_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "c41ce3c3-9f9a-4fd7-8f42-6a1bab5ad0f5",
+      "name": "Log to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [
+        2880,
+        576
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TH1qEX9so2GjyWmR",
+          "name": "Google Sheets account 10"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "selection-check",
+              "leftValue": "={{ $json.email_type }}",
+              "rightValue": "SELECTION",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "offer-check",
+              "leftValue": "={{ $json.email_type }}",
+              "rightValue": "OFFER",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "a5dcaeb4-1cb6-4a7a-b023-2c1f94910170",
+      "name": "Is Selection or Offer?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2752,
+        832
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "YOUR_EMAIL@gmail.com",
+        "subject": "={{ $json.Status }} from {{ $json.Company }}!",
+        "message": "=<h2>Positive Response Mila! 🎉</h2>\n<p><strong>Company:</strong> {{ $json.Company }}</p>\n<p><strong>Position:</strong> {{ $json['Job Title'] }}</p>\n<p><strong>Status:</strong> {{ $json.Status }}</p>\n<p><strong>Summary:</strong> {{ $json.Summary }}</p>\n<p><strong>Next Action:</strong> {{ $json['Next Action'] }}</p>\n<p><strong>Date:</strong> {{ $json.Date }}</p>\n<hr>\n<p><em>Auto-logged by n8n Job Tracker — Groq AI</em></p>",
+        "options": {}
+      },
+      "id": "5ea4d503-5109-4c71-aead-1ad5dc42fe59",
+      "name": "Send Alert (Selection/Offer)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [
+        3056,
+        816
+      ],
+      "webhookId": "241d5d3e-a1e5-4e05-a495-591584afa65f",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "IYRuA4i4hWlSzXQS",
+          "name": "Gmail account 22"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        800
+      ],
+      "id": "8a3fba8e-5590-4509-9e6c-946eaebfee5c",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1808,
+        624
+      ],
+      "id": "7d25665f-ddd6-4552-baa9-980a8641f549",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "amount": 2
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2000,
+        832
+      ],
+      "id": "136c36f1-b050-4d0e-8328-62c011d81c42",
+      "name": "Wait",
+      "webhookId": "692601f7-2f5e-4cda-9a92-a2cd19b3e996"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Gmail — Fetch Company Emails": {
+      "main": [
+        [
+          {
+            "node": "Date Filter (Sep 2025 – Mar 31 2026)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Date Filter (Sep 2025 – Mar 31 2026)": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq AI — Analyze Email (FREE)": {
+      "main": [
+        [
+          {
+            "node": "Parse & Filter — Job Emails Only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Filter — Job Emails Only": {
+      "main": [
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Is Selection or Offer?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Selection or Offer?": {
+      "main": [
+        [
+          {
+            "node": "Send Alert (Selection/Offer)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Gmail — Fetch Company Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Groq AI — Analyze Email (FREE)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "ebd985a4-144c-470b-a6ef-e29762a038e9",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "20a2b29b41e62032ff4c50ddaa2eadfd59ac09002295456d9ff46f64e0e49af7"
+  },
+  "id": "zxFaCh3obksnNQ7a",
+  "tags": []
+}
